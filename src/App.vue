@@ -10,6 +10,7 @@ const drawn = ref(false)
 const winning = ref<Position[]>([])
 const moves = ref(0)
 const status = computed(() => winner.value ? `${winner.value === 'red' ? 'Red' : 'Yellow'} wins!` : drawn.value ? 'It’s a draw!' : `${player.value === 'red' ? 'Red' : 'Yellow'}’s turn`)
+const theme = computed(() => drawn.value ? 'draw' : winner.value ?? player.value)
 
 function play(column: number) {
   if (winner.value || drawn.value) return
@@ -38,13 +39,19 @@ function isWinning(row: number, column: number) {
 </script>
 
 <template>
-  <main class="page">
+  <main class="page" :class="`theme-${theme}`">
     <header class="topbar"><span class="brand-mark" aria-hidden="true">✦</span><span>VIBE ARCADE <span class="slash">/</span> CONNECT 4</span><span class="tag">LOCAL PLAY</span></header>
+    <section class="turn-banner" aria-live="polite" aria-atomic="true">
+      <div class="banner-inner">
+        <span class="banner-disc" aria-hidden="true" />
+        <div><p class="banner-label">{{ winner || drawn ? 'GAME OVER' : 'NOW PLAYING' }}</p><h1>{{ status }}</h1><p class="banner-note">{{ winner ? 'Four in a row. Nicely played!' : drawn ? 'A full board and a perfectly matched game.' : 'Choose a column and drop your disc.' }}</p></div>
+        <span class="banner-moves">{{ moves }} {{ moves === 1 ? 'MOVE' : 'MOVES' }}</span>
+      </div>
+    </section>
     <section class="game-shell">
-      <div class="intro"><p class="eyebrow">THE CLASSIC, REIMAGINED</p><h1>Four in a row.<br /><span>One way to win.</span></h1><p>Take turns dropping your discs. Line up four before your opponent does.</p></div>
+      <div class="instructions"><span class="instructions-icon" aria-hidden="true">✳</span><div><h2>How to play</h2><p>Take turns dropping discs into a column. Connect four horizontally, vertically, or diagonally to win.</p></div></div>
       <div class="game-layout">
         <div class="board-area">
-          <div class="board-top"><div><span class="live-dot" /> <span class="status" role="status" aria-live="polite">{{ status }}</span></div><span class="move-count">{{ moves }} {{ moves === 1 ? 'MOVE' : 'MOVES' }}</span></div>
           <div class="board" role="group" aria-label="Connect 4 board">
             <div class="column-controls">
               <button v-for="column in COLUMNS" :key="column" :disabled="!!winner || drawn || board[0]?.[column - 1] !== null" :aria-label="`Drop ${player} disc in column ${column}`" @click="play(column - 1)"><span aria-hidden="true">↓</span></button>
@@ -60,10 +67,13 @@ function isWinning(row: number, column: number) {
             </table>
           </div>
           <p class="board-hint">CHOOSE A COLUMN TO DROP YOUR DISC</p>
+          <div v-if="winner || drawn" class="result" role="status">
+            <span class="result-sparkle" aria-hidden="true">✦</span><div><p class="result-label">{{ drawn ? 'WELL PLAYED' : 'WE HAVE A WINNER' }}</p><h2>{{ status }}</h2><p>{{ drawn ? 'Ready for a rematch?' : 'Ready to play again?' }}</p></div>
+            <button class="result-button" @click="reset">Play again <span aria-hidden="true">↗</span></button>
+          </div>
         </div>
         <aside class="sidebar">
           <div class="panel"><p class="panel-label">AT THE TABLE</p><div class="player-row" :class="{ active: player === 'red' && !winner && !drawn }"><span class="player-disc red" /><span><strong>Red player</strong><small>PLAYER 01</small></span><span v-if="player === 'red' && !winner && !drawn" class="turn-pill">TURN</span></div><div class="player-row" :class="{ active: player === 'yellow' && !winner && !drawn }"><span class="player-disc yellow" /><span><strong>Yellow player</strong><small>PLAYER 02</small></span><span v-if="player === 'yellow' && !winner && !drawn" class="turn-pill">TURN</span></div></div>
-          <div class="panel how"><p class="panel-label">HOW TO PLAY</p><p>Connect four discs horizontally, vertically, or diagonally. Block your opponent and make your move count.</p></div>
           <button class="reset" @click="reset">↻ <span>New game</span></button>
           <p class="local-note">✦ &nbsp; Made for playing together.</p>
         </aside>
