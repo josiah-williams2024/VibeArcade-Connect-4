@@ -1,83 +1,55 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { COLUMNS, dropDisc, isDraw, newBoard, winningLine } from './game'
-import type { Player, Position } from './game'
+import { createClient } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { computed, ref, shallowRef } from 'vue'
+import LocalGame from './LocalGame.vue'
+import OnlineRoom from './OnlineRoom.vue'
 
-const board = ref(newBoard())
-const player = ref<Player>('red')
-const winner = ref<Player | null>(null)
-const drawn = ref(false)
-const winning = ref<Position[]>([])
-const moves = ref(0)
-const status = computed(() => winner.value ? `${winner.value === 'red' ? 'Red' : 'Yellow'} wins!` : drawn.value ? 'It’s a draw!' : `${player.value === 'red' ? 'Red' : 'Yellow'}’s turn`)
-const theme = computed(() => drawn.value ? 'draw' : winner.value ?? player.value)
+type Screen = 'home' | 'local' | 'online'
+const screen = ref<Screen>(new URLSearchParams(location.search).has('room') ? 'online' : 'home')
+const status = ref<'idle' | 'connecting' | 'ready' | 'error'>('idle')
+const client = shallowRef<SupabaseClient<any>>()
+const playerId = ref('')
+const invite = computed(() => new URLSearchParams(location.search).get('room') ?? '')
+const configured = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY)
 
-function play(column: number) {
-  if (winner.value || drawn.value) return
-  const result = dropDisc(board.value, column, player.value)
-  if (!result) return
-  board.value = result.board
-  moves.value++
-  winning.value = winningLine(result.board, result.position)
-  if (winning.value.length) winner.value = player.value
-  else if (isDraw(result.board)) drawn.value = true
-  else player.value = player.value === 'red' ? 'yellow' : 'red'
+async function connectOnline() {
+  screen.value = 'online'
+  if (!configured || status.value === 'connecting' || client.value) return
+  status.value = 'connecting'
+  try {
+    const next = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY)
+    const existing = await next.auth.getSession()
+    if (existing.error) throw existing.error
+    const guest = existing.data.session ? null : await next.auth.signInAnonymously()
+    if (guest?.error) throw guest.error
+    const session = existing.data.session ?? guest?.data.session
+    if (!session) throw new Error('Guest session unavailable')
+    await next.realtime.setAuth()
+    playerId.value = session.user.id
+    client.value = next
+    status.value = 'ready'
+  } catch { status.value = 'error' }
 }
 
-function reset() {
-  board.value = newBoard()
-  player.value = 'red'
-  winner.value = null
-  drawn.value = false
-  winning.value = []
-  moves.value = 0
-}
-
-function isWinning(row: number, column: number) {
-  return winning.value.some((cell) => cell.row === row && cell.column === column)
-}
+if (screen.value === 'online') void connectOnline()
 </script>
 
 <template>
-  <main class="page" :class="`theme-${theme}`">
-    <header class="topbar"><span class="brand-mark" aria-hidden="true">✦</span><span>VIBE ARCADE <span class="slash">/</span> CONNECT 4</span><span class="tag">LOCAL PLAY</span></header>
-    <section class="turn-banner" aria-live="polite" aria-atomic="true">
-      <div class="banner-inner">
-        <span class="banner-disc" aria-hidden="true" />
-        <div><p class="banner-label">{{ winner || drawn ? 'GAME OVER' : 'NOW PLAYING' }}</p><h1>{{ status }}</h1><p class="banner-note">{{ winner ? 'Four in a row. Nicely played!' : drawn ? 'A full board and a perfectly matched game.' : 'Choose a column and drop your disc.' }}</p></div>
-        <span class="banner-moves">{{ moves }} {{ moves === 1 ? 'MOVE' : 'MOVES' }}</span>
+  <LocalGame v-if="screen === 'local'" @exit="screen = 'home'" />
+  <OnlineRoom v-else-if="screen === 'online' && client" :client="client" :player-id="playerId" :invite="invite" @exit="screen = 'home'" />
+  <main v-else class="welcome">
+    <header class="topbar"><span class="brand-mark">✦</span><span>VIBE ARCADE <span class="slash">/</span> CONNECT 4</span><span class="tag">2 PLAYERS</span></header>
+    <section class="welcome-card">
+      <div class="welcome-art" aria-hidden="true"><i class="red"/><i class="yellow"/><i class="red"/><i/><i class="yellow"/><i/><i class="red"/><i class="yellow"/></div>
+      <p class="eyebrow">READY WHEN YOU ARE</p><h1>Connect with a friend.</h1>
+      <p class="welcome-copy">Play together on this screen, or create a private room and invite a friend on another device.</p>
+      <div class="play-options">
+        <button class="option primary" :disabled="status === 'connecting'" @click="connectOnline"><span>◎</span><strong>{{ status === 'connecting' ? 'Connecting…' : 'Play online' }}</strong><small>Create or join a private room</small></button>
+        <button class="option" @click="screen = 'local'"><span>◫</span><strong>Play locally</strong><small>Share this screen and take turns</small></button>
       </div>
-    </section>
-    <section class="game-shell">
-      <div class="instructions"><span class="instructions-icon" aria-hidden="true">✳</span><div><h2>How to play</h2><p>Take turns dropping discs into a column. Connect four horizontally, vertically, or diagonally to win.</p></div></div>
-      <div class="game-layout">
-        <div class="board-area">
-          <div class="board" role="group" aria-label="Connect 4 board">
-            <div class="column-controls">
-              <button v-for="column in COLUMNS" :key="column" :disabled="!!winner || drawn || board[0]?.[column - 1] !== null" :aria-label="`Drop ${player} disc in column ${column}`" @click="play(column - 1)"><span aria-hidden="true">↓</span></button>
-            </div>
-            <div class="slots" aria-hidden="true">
-              <template v-for="(row, rowIndex) in board" :key="rowIndex">
-                <div v-for="(cell, columnIndex) in row" :key="`${rowIndex}-${columnIndex}`" class="slot"><div class="disc" :class="[cell, { winning: isWinning(rowIndex, columnIndex) }]" /></div>
-              </template>
-            </div>
-            <table class="sr-only" aria-label="Current board">
-              <caption>Current board, columns 1 to 7</caption>
-              <tbody><tr v-for="(row, rowIndex) in board" :key="rowIndex"><td v-for="(cell, columnIndex) in row" :key="columnIndex">Row {{ rowIndex + 1 }}, column {{ columnIndex + 1 }}: {{ cell ?? 'empty' }}</td></tr></tbody>
-            </table>
-          </div>
-          <p class="board-hint">CHOOSE A COLUMN TO DROP YOUR DISC</p>
-          <div v-if="winner || drawn" class="result" role="status">
-            <span class="result-sparkle" aria-hidden="true">✦</span><div><p class="result-label">{{ drawn ? 'WELL PLAYED' : 'WE HAVE A WINNER' }}</p><h2>{{ status }}</h2><p>{{ drawn ? 'Ready for a rematch?' : 'Ready to play again?' }}</p></div>
-            <button class="result-button" @click="reset">Play again <span aria-hidden="true">↗</span></button>
-          </div>
-        </div>
-        <aside class="sidebar">
-          <div class="panel"><p class="panel-label">AT THE TABLE</p><div class="player-row" :class="{ active: player === 'red' && !winner && !drawn }"><span class="player-disc red" /><span><strong>Red player</strong><small>PLAYER 01</small></span><span v-if="player === 'red' && !winner && !drawn" class="turn-pill">TURN</span></div><div class="player-row" :class="{ active: player === 'yellow' && !winner && !drawn }"><span class="player-disc yellow" /><span><strong>Yellow player</strong><small>PLAYER 02</small></span><span v-if="player === 'yellow' && !winner && !drawn" class="turn-pill">TURN</span></div></div>
-          <button class="reset" @click="reset">↻ <span>New game</span></button>
-          <p class="local-note">✦ &nbsp; Made for playing together.</p>
-        </aside>
-      </div>
+      <p v-if="!configured" class="setup-note">Online rooms need Supabase configuration. Local play is ready now.</p>
+      <p v-else-if="status === 'error'" class="setup-note error">Could not connect. Check your connection and try again.</p>
     </section>
   </main>
 </template>

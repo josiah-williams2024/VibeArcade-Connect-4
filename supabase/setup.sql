@@ -1,0 +1,18 @@
+begin;
+create schema if not exists connect4_private;
+create table connect4_private.rooms (id uuid primary key default gen_random_uuid(), invite uuid not null unique default gen_random_uuid(), host_id uuid not null references auth.users(id), created_at timestamptz not null default now());
+create table connect4_private.members (room_id uuid not null references connect4_private.rooms(id) on delete cascade, user_id uuid not null references auth.users(id), seat text not null check (seat in ('red','yellow')), primary key (room_id,user_id), unique (room_id,seat));
+alter table connect4_private.rooms enable row level security;
+alter table connect4_private.members enable row level security;
+
+create function public.create_connect4_room() returns table (room_id uuid, invite_token uuid) language plpgsql security definer set search_path = '' as $$ declare player uuid := auth.uid(); begin if player is null then raise exception 'Sign in first'; end if; insert into connect4_private.rooms(host_id) values(player) returning id,invite into room_id,invite_token; insert into connect4_private.members values(room_id,player,'red'); return next; end; $$;
+create function public.join_connect4_room(invite_token uuid) returns table (room_id uuid, seat text) language plpgsql security definer set search_path = '' as $$ declare player uuid := auth.uid(); begin select r.id into room_id from connect4_private.rooms r where r.invite=invite_token for update; if room_id is null then raise exception 'Invalid invite'; end if; select m.seat into seat from connect4_private.members m where m.room_id=join_connect4_room.room_id and m.user_id=player; if seat is null then insert into connect4_private.members values(room_id,player,'yellow'); seat := 'yellow'; end if; return next; end; $$;
+create function public.connect4_room_roster(target_room uuid) returns table(user_id uuid,seat text) language sql stable security definer set search_path='' as $$ select m.user_id,m.seat from connect4_private.members m where m.room_id=target_room and exists(select 1 from connect4_private.members caller where caller.room_id=target_room and caller.user_id=auth.uid()); $$;
+revoke execute on function public.create_connect4_room() from public,anon; revoke execute on function public.join_connect4_room(uuid) from public,anon; revoke execute on function public.connect4_room_roster(uuid) from public,anon;
+grant execute on function public.create_connect4_room() to authenticated; grant execute on function public.join_connect4_room(uuid) to authenticated; grant execute on function public.connect4_room_roster(uuid) to authenticated;
+
+create function connect4_private.can_broadcast_on(topic text,sending boolean) returns boolean language sql stable security definer set search_path='' as $$ select exists(select 1 from connect4_private.members m join connect4_private.rooms r on r.id=m.room_id where m.user_id=auth.uid() and ((topic='connect4:'||r.id||':board' and (not sending or r.host_id=m.user_id)) or topic='connect4:'||r.id||':action:'||m.user_id or (not sending and r.host_id=m.user_id and exists(select 1 from connect4_private.members sender where sender.room_id=r.id and topic='connect4:'||r.id||':action:'||sender.user_id)))); $$;
+grant execute on function connect4_private.can_broadcast_on(text,boolean) to authenticated;
+create policy "Connect 4 players receive broadcasts" on realtime.messages for select to authenticated using(extension='broadcast' and connect4_private.can_broadcast_on(realtime.topic(),false));
+create policy "Connect 4 players send broadcasts" on realtime.messages for insert to authenticated with check(extension='broadcast' and connect4_private.can_broadcast_on(realtime.topic(),true));
+commit;

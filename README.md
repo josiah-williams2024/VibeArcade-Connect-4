@@ -1,6 +1,6 @@
 # Connect 4
 
-A two-player, shared-screen game for Vibe Arcade, built with Vue, TypeScript, and Vite.
+A two-player game for Vibe Arcade with local play and private online rooms, built with Vue, TypeScript, Vite, and Supabase Realtime.
 
 Requires Node.js 24 or newer.
 
@@ -9,7 +9,11 @@ npm ci
 npm run dev
 ```
 
-Run `npm test` for the game rules and `npm run build` for a production build. The game is local only; players take turns on the same device.
+Run `npm test` for the game rules and `npm run build` for a production build.
+
+## Online rooms
+
+Create a Supabase project, enable anonymous sign-ins, run `supabase/setup.sql` in the SQL editor, and copy `.env.example` to `.env` with the project URL and publishable key. The Red player hosts the authoritative board and must keep their tab open; Yellow joins through the generated invite link.
 
 ## GitHub Pages
 
